@@ -247,8 +247,8 @@ ul {
 	list-style-type: none;
 	padding: 0;
 	margin: 20px auto;
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+	display: flex;
+	flex-wrap: wrap;
 	justify-content: center;
 	gap: 30px 20px;
 	row-gap: 40px;
@@ -265,8 +265,8 @@ li {
 	flex-direction: column;
 	width: 100%;
 	max-width: 360px;
+	flex: 0 1 360px;
 	height: 100%;
-	justify-self: center;
 	color: #e8eef5;
 }
 
@@ -314,7 +314,7 @@ li {
 }
 
 .file-list-divider {
-	max-width: 480px;
+	width: 100%;
 	margin: 20px auto;
 	border: 0;
 	border-top: 1px solid #3a4352;
