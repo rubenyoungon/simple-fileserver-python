@@ -12,6 +12,7 @@
 <body>
 	<form method="POST" action="{{ url_for('logout') }}" class="logout-form">
 		<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+		<button type="button" id="apiTokenBtn" class="cancel-btn"><span class="material-icons" aria-hidden="true">key</span> API token</button>
 		<button type="submit" class="cancel-btn"><span class="material-icons" aria-hidden="true">logout</span> Log out</button>
 	</form>
 
@@ -70,6 +71,21 @@
 	</div>
 {% if not partial %}
 	</div>
+
+	<dialog id="apiTokenDialog" class="confirm-dialog token-dialog" aria-labelledby="apiTokenTitle">
+		<h3 id="apiTokenTitle">API token</h3>
+		<p id="apiTokenStatus" role="status" aria-live="polite"></p>
+		<div id="apiTokenResult" hidden>
+			<input type="text" id="apiTokenValue" readonly aria-label="New API token">
+			<button type="button" id="apiTokenCopy" class="cancel-btn">Copy</button>
+			<p class="token-hint">Send it as <code>Authorization: Bearer &lt;token&gt;</code> to <code id="apiTokenUrl"></code>.</p>
+		</div>
+		<div class="confirm-dialog-actions">
+			<button type="button" id="apiTokenGenerate" class="download-btn" hidden>Generate</button>
+			<button type="button" id="apiTokenRevoke" class="delete-btn" hidden>Revoke</button>
+			<button type="button" id="apiTokenClose" class="cancel-btn">Close</button>
+		</div>
+	</dialog>
 
 	<dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmDialogMessage">
 		<p id="confirmDialogMessage"></p>

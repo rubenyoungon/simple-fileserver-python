@@ -258,7 +258,8 @@ document.addEventListener('paste', function (e) {
 // Enter key to submit
 document.addEventListener('keydown', function (e) {
 	// Check for Enter key and not in a text input/textarea
-	if (e.key === 'Enter' && !uploadBtn.disabled) {
+	// Inside an open dialog, Enter belongs to the dialog's own buttons.
+	if (e.key === 'Enter' && !uploadBtn.disabled && !document.querySelector('dialog[open]')) {
 		const activeElement = document.activeElement;
 		// Only submit if we're not in an input field
 		if (activeElement.tagName !== 'INPUT' && activeElement.tagName !== 'TEXTAREA') {
@@ -373,9 +374,12 @@ const confirmDialogMessage = document.getElementById('confirmDialogMessage');
 const confirmDialogConfirm = document.getElementById('confirmDialogConfirm');
 const confirmDialogCancel = document.getElementById('confirmDialogCancel');
 
-function showConfirmDialog(message) {
+function showConfirmDialog(message, label = 'Delete', icon = 'delete') {
 	return new Promise(resolve => {
 		confirmDialogMessage.textContent = message;
+		const iconElement = confirmDialogConfirm.querySelector('.material-icons');
+		iconElement.textContent = icon;
+		confirmDialogConfirm.replaceChildren(iconElement, ` ${label}`);
 
 		const finish = result => {
 			confirmDialogConfirm.removeEventListener('click', onConfirm);
@@ -453,6 +457,101 @@ async function deleteAllFiles() {
 			showErrorDialog('Failed to delete all files', describeError(err));
 		});
 }
+
+// API token management. The server only returns a token at the moment it is generated.
+const apiTokenDialog = document.getElementById('apiTokenDialog');
+const apiTokenStatus = document.getElementById('apiTokenStatus');
+const apiTokenResult = document.getElementById('apiTokenResult');
+const apiTokenValue = document.getElementById('apiTokenValue');
+const apiTokenCopy = document.getElementById('apiTokenCopy');
+const apiTokenGenerate = document.getElementById('apiTokenGenerate');
+const apiTokenRevoke = document.getElementById('apiTokenRevoke');
+let apiTokenActive = false;
+
+function apiTokenRequest(url, method = 'GET') {
+	const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+	if (method !== 'GET') headers['X-CSRFToken'] = csrfToken;
+	return fetch(url, { method, headers, cache: 'no-store' }).then(readJsonResponse);
+}
+
+function showApiTokenState(active, message, managedByEnv = false) {
+	apiTokenActive = active;
+	apiTokenStatus.textContent = message;
+	apiTokenGenerate.hidden = managedByEnv;
+	apiTokenGenerate.textContent = active ? 'Replace token' : 'Generate';
+	apiTokenRevoke.hidden = managedByEnv || !active;
+}
+
+function clearShownApiToken() {
+	apiTokenValue.value = '';
+	apiTokenResult.hidden = true;
+	apiTokenCopy.textContent = 'Copy';
+}
+
+async function runApiTokenAction(title, action) {
+	apiTokenGenerate.disabled = apiTokenRevoke.disabled = true;
+	try {
+		await action();
+	} catch (error) {
+		console.error('API token error:', error);
+		showErrorDialog(title, describeError(error));
+	} finally {
+		apiTokenGenerate.disabled = apiTokenRevoke.disabled = false;
+	}
+}
+
+document.getElementById('apiTokenBtn').addEventListener('click', () => {
+	clearShownApiToken();
+	apiTokenStatus.textContent = 'Loading...';
+	apiTokenGenerate.hidden = apiTokenRevoke.hidden = true;
+	apiTokenDialog.showModal();
+	runApiTokenAction('Failed to load the API token status', async () => {
+		const { active, managed_by_env: managedByEnv } = await apiTokenRequest('/api/token');
+		let message = active ? 'A token is active.' : 'No token yet. A token lets scripts upload files without logging in.';
+		if (managedByEnv) message = 'The token is set by FILESERVER_API_TOKEN_HASH on the server, so it cannot be changed here.';
+		showApiTokenState(active, message, managedByEnv);
+	});
+});
+
+apiTokenGenerate.addEventListener('click', async () => {
+	if (apiTokenActive && !await showConfirmDialog('Replace the API token? Scripts using the current one will stop working.', 'Replace', 'autorenew')) {
+		return;
+	}
+	runApiTokenAction('Failed to generate a token', async () => {
+		const { token } = await apiTokenRequest('/api/token', 'POST');
+		clearShownApiToken();
+		apiTokenValue.value = token;
+		document.getElementById('apiTokenUrl').textContent = `${window.location.origin}/api/upload`;
+		apiTokenResult.hidden = false;
+		showApiTokenState(true, 'Copy your new token now. It will not be shown again.');
+		apiTokenValue.select();
+	});
+});
+
+apiTokenRevoke.addEventListener('click', async () => {
+	if (!await showConfirmDialog('Revoke the API token? Scripts using it will stop working.', 'Revoke', 'block')) {
+		return;
+	}
+	runApiTokenAction('Failed to revoke the token', async () => {
+		await apiTokenRequest('/api/token/revoke', 'POST');
+		clearShownApiToken();
+		showApiTokenState(false, 'Token revoked.');
+	});
+});
+
+apiTokenCopy.addEventListener('click', async () => {
+	apiTokenValue.select();
+	try {
+		// Only available over HTTPS or on localhost.
+		await navigator.clipboard.writeText(apiTokenValue.value);
+		apiTokenCopy.textContent = 'Copied';
+	} catch {
+		apiTokenCopy.textContent = 'Press Ctrl+C';
+	}
+});
+
+document.getElementById('apiTokenClose').addEventListener('click', () => apiTokenDialog.close());
+apiTokenDialog.addEventListener('close', clearShownApiToken);
 
 // Loading dialog shown while "Delete All" runs, both to the user who started it and to everyone else.
 const busyDialog = document.getElementById('busyDialog');

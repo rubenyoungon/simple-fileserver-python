@@ -15,9 +15,10 @@ from utils.utils import (
     ALLOWED_EXTENSIONS, is_allowed_file, get_upload_path, format_bytes
 )
 from utils.auth import (
-    USERNAME_ENV, PASSWORD_HASH_ENV, LoginThrottle,
+    USERNAME_ENV, PASSWORD_HASH_ENV, API_TOKEN_HASH_ENV, LoginThrottle,
     load_credentials, credentials_fingerprint, verify_credentials, safe_next_url,
-    load_api_token_hash, verify_api_token
+    load_api_token_hash, verify_api_token,
+    read_api_token_file, create_api_token, delete_api_token_file
 )
 
 CREDENTIALS = load_credentials()
@@ -27,8 +28,10 @@ if CREDENTIALS is None:
         "Generate the hash with: python -m utils.auth"
     )
 
-# None unless FILESERVER_API_TOKEN_HASH is set, which leaves /api/upload rejecting everything.
+# When FILESERVER_API_TOKEN_HASH is set it is the only valid token and the web UI cannot change it.
 API_TOKEN_HASH = load_api_token_hash()
+# Otherwise the hash of the token generated in the web UI is kept here (outside uploads/ and static/).
+API_TOKEN_FILE = './api_token.sha256'
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY")
@@ -115,12 +118,16 @@ def is_logged_in() -> bool:
     return session.get("auth") == credentials_fingerprint(CREDENTIALS[1])
 
 
+def current_api_token_hash():
+    return API_TOKEN_HASH or read_api_token_file(API_TOKEN_FILE)
+
+
 # Registered before reject_while_deleting so logged-out visitors can't watch deletion progress either.
 @app.before_request
 def require_login():
     # The API upload accepts only the token, never the session cookie, because it skips the CSRF check.
     if request.endpoint == "api_upload":
-        if verify_api_token(API_TOKEN_HASH, request.headers.get("Authorization", "")):
+        if verify_api_token(current_api_token_hash(), request.headers.get("Authorization", "")):
             return None
         app.logger.warning("Rejected API upload from %s", request.remote_addr)
         response = jsonify({"success": False, "error": "Missing or invalid API token."})
@@ -234,6 +241,41 @@ def upload():
 def api_upload():
     """Upload for scripts: multipart field "file", authenticated by require_login with the API token."""
     return _handle_upload()
+
+
+def _api_token_response(**data):
+    response = jsonify({"success": True, **data})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _env_token_conflict():
+    message = f"The API token is set by {API_TOKEN_HASH_ENV}. Unset it and restart the server to manage tokens here."
+    return jsonify({"success": False, "error": message}), 409
+
+
+@app.route("/api/token", methods=["GET"])
+def api_token_status():
+    return _api_token_response(active=bool(current_api_token_hash()), managed_by_env=bool(API_TOKEN_HASH))
+
+
+@app.route("/api/token", methods=["POST"])
+def generate_api_token():
+    """Create a new token, replacing the previous one. This response is the only time it is shown."""
+    if API_TOKEN_HASH:
+        return _env_token_conflict()
+    token = create_api_token(API_TOKEN_FILE)
+    app.logger.info("API token generated from %s", request.remote_addr)
+    return _api_token_response(token=token)
+
+
+@app.route("/api/token/revoke", methods=["POST"])
+def revoke_api_token():
+    if API_TOKEN_HASH:
+        return _env_token_conflict()
+    delete_api_token_file(API_TOKEN_FILE)
+    app.logger.info("API token revoked from %s", request.remote_addr)
+    return _api_token_response()
 
 
 @app.route("/api/csrf-token", methods=["GET"])

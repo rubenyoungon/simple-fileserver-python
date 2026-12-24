@@ -516,3 +516,40 @@ a:hover {
 	background: #4a5568;
 	color: #dcdcdc;
 }
+
+.logout-form {
+	display: flex;
+	gap: 8px;
+}
+
+.token-dialog {
+	width: min(420px, calc(100% - 32px));
+	box-sizing: border-box;
+}
+
+.token-dialog h3 {
+	margin: 0 0 12px;
+	color: #7cc4ff;
+}
+
+.token-dialog input {
+	width: 100%;
+	box-sizing: border-box;
+	background: #141925;
+	color: #e8eef5;
+	border: 1px solid #3b4454;
+	border-radius: 5px;
+	padding: 8px 10px;
+	font-family: monospace;
+	margin-bottom: 8px;
+}
+
+.token-dialog .token-hint {
+	margin: 12px 0 20px;
+	color: #b8c2cc;
+	font-size: 13px;
+}
+
+.token-dialog button[hidden] {
+	display: none;
+}

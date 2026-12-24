@@ -1,3 +1,4 @@
 uploads/*
+api_token.sha256*
 .idea
 **/__pycache__/*

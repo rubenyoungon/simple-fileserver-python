@@ -46,16 +46,18 @@ The server refuses to start until the username and password hash are set.
 - `static/` stays public so the login page can load its styles. Never put uploads or anything private in it.
 
 ## API uploads
-`POST /api/upload` lets a script upload files with a token instead of logging in. It is off until you set a token hash.
+`POST /api/upload` lets a script upload files with a token instead of logging in. It is off until a token exists.
 
-1. Run `python -m utils.auth --token`. It prints a new token and its hash.
-2. Set `FILESERVER_API_TOKEN_HASH` to the hash on the server and restart it.
+1. Log in, click **API token** and then **Generate**.
+2. Copy the token. It is shown only once.
 3. Send the token in the `Authorization` header, with each file in a `file` field:
    ```powershell
    curl.exe -H "Authorization: Bearer $env:FILESERVER_API_TOKEN" -F "file=@photo.jpg" http://127.0.0.1:8000/api/upload
    ```
 
-The token only allows uploading. To revoke it, remove or replace the hash and restart. Use HTTPS if the request leaves your machine.
+The token only allows uploading. There is one token at a time: replace or revoke it from the same dialog. It stays valid when you log out or change the password. Only its hash is saved, in `api_token.sha256`. Use HTTPS if the request leaves your machine.
+
+To manage the token outside the web page instead, run `python -m utils.auth --token` and set `FILESERVER_API_TOKEN_HASH` to the printed hash. While that variable is set, it is the only valid token and the web page cannot change it.
 
 ## Project Structure
 - `app.py` - Main application file

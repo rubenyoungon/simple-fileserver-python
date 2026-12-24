@@ -57,6 +57,32 @@ def hash_api_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def read_api_token_file(path: str):
+    """Return the token hash saved by the web UI, or None if there is none."""
+    try:
+        with open(path, encoding="ascii") as token_file:
+            return token_file.read().strip() or None
+    except FileNotFoundError:
+        return None
+
+
+def create_api_token(path: str) -> str:
+    """Generate a token, save only its hash (replacing any previous one) and return the token."""
+    token = secrets.token_urlsafe(32)
+    temp_path = path + ".tmp"
+    with open(temp_path, "w", encoding="ascii") as token_file:
+        token_file.write(hash_api_token(token))
+    os.replace(temp_path, path)
+    return token
+
+
+def delete_api_token_file(path: str):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def verify_api_token(token_hash, authorization: str) -> bool:
     """Check an "Authorization: Bearer <token>" header value against the stored hash."""
     scheme, _, token = authorization.partition(" ")
