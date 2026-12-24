@@ -12,7 +12,8 @@ from email.utils import formatdate
 from utils.utils import (
     get_files_grouped_by_date, format_date_header, save_uploaded_file,
     start_background_deletion, get_deletion_status, is_deletion_in_progress,
-    ALLOWED_EXTENSIONS, is_allowed_file, get_upload_path, format_bytes, delete_files
+    ALLOWED_EXTENSIONS, is_allowed_file, get_upload_path, format_bytes,
+    get_files_version
 )
 from utils.auth import (
     USERNAME_ENV, PASSWORD_HASH_ENV, API_TOKEN_HASH_ENV, LoginThrottle,
@@ -106,7 +107,7 @@ def _handle_upload():
     return redirect(url_for('upload'))
 
 
-# Endpoints that keep working while "Delete All" runs: clients need them to follow progress (or to log in).
+# Endpoints that keep working while a bulk deletion runs: clients need them to follow progress (or to log in).
 BUSY_EXEMPT_ENDPOINTS = {"static", "deletion_status", "get_csrf_token", "login", "logout"}
 BUSY_RETRY_AFTER_SECONDS = 2
 
@@ -146,11 +147,11 @@ csrf = CSRFProtect(app)
 
 @app.before_request
 def reject_while_deleting():
-    """Answer 503 Service Unavailable (with Retry-After) while all files are being deleted."""
+    """Answer 503 Service Unavailable (with Retry-After) while files are being deleted in bulk."""
     if not is_deletion_in_progress() or request.endpoint in BUSY_EXEMPT_ENDPOINTS:
         return None
 
-    message = "The server is busy deleting all files. Please try again shortly."
+    message = "The server is busy deleting files. Please try again shortly."
     if wants_json() or request.path.startswith("/api/") or request.method != "GET":
         response = jsonify({"success": False, "busy": True, "error": message})
     else:
@@ -222,6 +223,8 @@ def upload():
     if request.method == "POST":
         return _handle_upload()
 
+    # Read before listing: a change in between then causes one more refresh instead of being missed.
+    files_version = get_files_version(UPLOAD_FOLDER)
     grouped_files = get_files_grouped_by_date(UPLOAD_FOLDER)
     file_count = sum(len(files) for files in grouped_files.values())
     total_size = format_bytes(sum(file['size'] for files in grouped_files.values() for file in files))
@@ -230,10 +233,10 @@ def upload():
 
     if request.args.get('partial'):
         return render_template("index.html", grouped_files=grouped_files, file_count=file_count, total_size=total_size,
-                             format_date_header=format_date_header, partial=True)
+                             format_date_header=format_date_header, files_version=files_version, partial=True)
 
     return render_template("index.html", grouped_files=grouped_files, file_count=file_count, total_size=total_size,
-                         format_date_header=format_date_header, accept=accept)
+                         format_date_header=format_date_header, files_version=files_version, accept=accept)
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -287,8 +290,8 @@ def get_csrf_token():
 
 @app.route("/api/deletion-status", methods=["GET"])
 def deletion_status():
-    """API endpoint to get current deletion status"""
-    response = jsonify(get_deletion_status())
+    """Current deletion status, plus the files version the page uses to refresh itself."""
+    response = jsonify({**get_deletion_status(), "files_version": get_files_version(UPLOAD_FOLDER)})
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -389,11 +392,9 @@ def delete_day(date_key):
     if not filenames:
         return {"success": False, "error": "No files found for that day"}, 404
 
-    failed = delete_files(UPLOAD_FOLDER, filenames)
-    if failed:
-        message = f"Could not remove {len(failed)} of {len(filenames)} file(s):\n" + "\n".join(failed)
-        return {"success": False, "error": message}, 500
-    return {"success": True}, 200
+    if not start_background_deletion(UPLOAD_FOLDER, filenames):
+        return {"success": False, "busy": True, "error": "A deletion is already in progress."}, 409
+    return {"success": True}, 202  # 202 Accepted
 
 
 @app.route("/delete-all", methods=["POST"])

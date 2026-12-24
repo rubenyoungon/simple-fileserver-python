@@ -37,7 +37,7 @@
 	<h3>Uploaded Files <span id="fileCountText" style="font-weight: normal;">({{ file_count }} files, {{ total_size }})</span></h3>
 	<hr class="file-list-divider">
 	
-	<div id="fileListContainer">
+	<div id="fileListContainer" data-version="{{ files_version }}">
 	{% if grouped_files %}
 		{% for date_key, files in grouped_files.items() %}
 		<div class="date-group">
