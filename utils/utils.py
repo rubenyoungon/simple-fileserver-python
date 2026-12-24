@@ -1,4 +1,6 @@
+import hashlib
 import os
+import secrets
 import threading
 import time
 from datetime import datetime, timedelta
@@ -18,6 +20,9 @@ DOCUMENT_EXTENSIONS = (
     '.odt', '.ods', '.odp',
 )
 ALLOWED_EXTENSIONS = PHOTO_EXTENSIONS + VIDEO_EXTENSIONS + DOCUMENT_EXTENSIONS
+
+# Subfolder of the upload folder where uploads are written until complete. File listings skip folders.
+PARTIAL_UPLOAD_DIR = '.partial'
 
 
 def is_allowed_file(filename: str) -> bool:
@@ -85,12 +90,18 @@ def get_files_grouped_by_date(upload_dir: str) -> dict[str, list[dict]]:
     return {date: grouped_files[date] for date in sorted_dates}
 
 
-def delete_files(upload_dir: str, filenames: list[str]) -> list[str]:
-    """Delete the named files, retrying busy ones. Returns the names that could not be deleted."""
-    return [
-        filename for filename in filenames
-        if not _delete_file_with_retries(os.path.join(upload_dir, filename), filename)
-    ]
+def get_files_version(upload_dir: str) -> str:
+    """Fingerprint of the uploaded files; it changes when a file is added, removed or modified."""
+    entries = []
+    with os.scandir(upload_dir) as directory:
+        for entry in directory:
+            try:
+                if entry.is_file():
+                    stat_result = entry.stat()
+                    entries.append(f"{entry.name}\0{stat_result.st_size}\0{stat_result.st_mtime_ns}")
+            except FileNotFoundError:
+                pass  # Deleted while listing.
+    return hashlib.sha256("\0".join(sorted(entries)).encode(errors="surrogateescape")).hexdigest()[:16]
 
 
 def format_date_header(date_str: str) -> str:
@@ -120,21 +131,32 @@ def get_available_filename(upload_dir: str, original_filename: str) -> str:
 
 def save_uploaded_file(upload_dir: str, file) -> str:
     """Saves the werkzeug FileStorage to disk using collision-safe name. Returns final filename."""
-    target_filename = get_available_filename(upload_dir, file.filename)
-    target_path = get_upload_path(upload_dir, target_filename)
-    if target_path is None:
-        raise ValueError(f"Invalid file name: {file.filename}")
-    file.save(target_path)
-    return target_filename
+    partial_dir = os.path.join(upload_dir, PARTIAL_UPLOAD_DIR)
+    os.makedirs(partial_dir, exist_ok=True)
+    partial_path = os.path.join(partial_dir, secrets.token_hex(16))
+    try:
+        file.save(partial_path)
+        # The name is picked only now, so another upload can't take it while this one is being written.
+        target_filename = get_available_filename(upload_dir, file.filename)
+        target_path = get_upload_path(upload_dir, target_filename)
+        if target_path is None:
+            raise ValueError(f"Invalid file name: {file.filename}")
+        os.replace(partial_path, target_path)
+        return target_filename
+    finally:
+        if os.path.exists(partial_path):
+            os.remove(partial_path)
 
 
-def perform_background_deletion(upload_dir: str):
-    """Background task to delete all files with retries for busy files.
+def perform_background_deletion(upload_dir: str, filenames: list[str] | None = None):
+    """Background task to delete the named files (all files if None) with retries for busy files.
 
     Expects deletion_status["in_progress"] to already be claimed by start_background_deletion.
     """
     try:
-        files = [f for f in os.listdir(upload_dir) if os.path.isfile(os.path.join(upload_dir, f))]
+        files = filenames
+        if files is None:
+            files = [f for f in os.listdir(upload_dir) if os.path.isfile(os.path.join(upload_dir, f))]
         deletion_status["total"] = len(files)
         
         for filename in files:
@@ -148,8 +170,8 @@ def perform_background_deletion(upload_dir: str):
         deletion_status["in_progress"] = False
 
 
-def start_background_deletion(upload_dir: str) -> bool:
-    """Start the background thread for deleting all files.
+def start_background_deletion(upload_dir: str, filenames: list[str] | None = None) -> bool:
+    """Start the background thread for deleting the named files, or all files if None.
 
     Returns False if a deletion is already running. The busy flag is set before this returns,
     so requests arriving right after the delete-all call already see the server as busy.
@@ -161,7 +183,7 @@ def start_background_deletion(upload_dir: str) -> bool:
             return False
         deletion_status = {"in_progress": True, "deleted": 0, "total": 0, "error": None}
 
-    thread = threading.Thread(target=perform_background_deletion, args=(upload_dir,), daemon=True)
+    thread = threading.Thread(target=perform_background_deletion, args=(upload_dir, filenames), daemon=True)
     thread.start()
     return True
 

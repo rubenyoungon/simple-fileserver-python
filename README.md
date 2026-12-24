@@ -5,6 +5,7 @@ A lightweight file server application built with Python and Flask.
 ## Features
 - Password-protected: a login guards every page, file and endpoint (API uploads use a token)
 - Drag & drop uploads via the web UI
+- The file list refreshes itself when files are uploaded or deleted elsewhere
 - Scripted uploads with an API token
 - Browse and download individual files or all files as a ZIP archive
 - Files are grouped by day with a file count; download (ZIP) or remove a whole day at once

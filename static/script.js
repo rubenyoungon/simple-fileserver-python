@@ -45,7 +45,7 @@ function describeError(error) {
 	return error.message || String(error);
 }
 
-// Thrown when the server answers 503 because "Delete All" is running.
+// Thrown when the server answers 503 because files are being deleted in bulk.
 class ServerBusyError extends Error {
 	name = 'ServerBusyError';
 }
@@ -345,7 +345,8 @@ function syncDeleteAllButton() {
 
 syncDeleteAllButton();
 
-function refreshFileList() {
+// A silent refresh only logs failures: it is retried at the next status check.
+function refreshFileList({ silent = false } = {}) {
 	return fetch('/?partial=1', { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
 		.then(async response => {
 			checkLoginRequired(response);
@@ -364,7 +365,7 @@ function refreshFileList() {
 		})
 		.catch(error => {
 			console.error('File list refresh error:', error);
-			if (error instanceof ServerBusyError) return;
+			if (silent || error instanceof ServerBusyError) return;
 			showErrorDialog('Failed to refresh files', describeError(error));
 		});
 }
@@ -434,18 +435,7 @@ async function removeDay(button) {
 	}
 
 	button.disabled = true;
-	fetch('/delete-day/' + encodeURIComponent(date), {
-		method: 'POST',
-		headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': csrfToken }
-	})
-		.then(readJsonResponse)
-		.catch(error => {
-			console.error('Remove day error:', error);
-			if (error instanceof ServerBusyError) return;
-			showErrorDialog(`Failed to remove the files under "${label}"`, describeError(error));
-		})
-		// Refresh after failures too: some of the day's files may already be gone.
-		.finally(refreshFileList);
+	startBulkDeletion('/delete-day/' + encodeURIComponent(date), 'Files deleted', `Failed to remove the files under "${label}"`);
 }
 
 async function deleteAllFiles() {
@@ -456,28 +446,34 @@ async function deleteAllFiles() {
 		return;
 	}
 
-	const deleteBtn = document.getElementById('deleteAllBtn');
-	deleteBtn.disabled = true;
+	document.getElementById('deleteAllBtn').disabled = true;
+	startBulkDeletion('/delete-all', 'All files deleted', 'Failed to delete all files');
+}
+
+// Starts a deletion on the server and shows its progress until it is done.
+function startBulkDeletion(url, successTitle, errorTitle) {
 	deletingLocally = true;
+	deletionSuccessTitle = successTitle;
 	showBusyDialog('Deleting files...', 'Starting...');
 
-	fetch('/delete-all', {
+	fetch(url, {
 		method: 'POST',
 		headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': csrfToken }
 	})
 		.then(readJsonResponse)
 		.then(() => scheduleDeletionStatusCheck(0))
 		.catch(err => {
-			console.error('Delete all error:', err);
+			console.error('Deletion error:', err);
 			deletingLocally = false;
-			syncDeleteAllButton();
 			if (err instanceof ServerBusyError) {
 				// Someone else started a deletion first: keep showing their progress.
 				showServerBusy();
 				return;
 			}
 			hideBusyDialog();
-			showErrorDialog('Failed to delete all files', describeError(err));
+			showErrorDialog(errorTitle, describeError(err));
+			// Re-enables the buttons and drops files that are already gone.
+			refreshFileList();
 		});
 }
 
@@ -576,7 +572,7 @@ apiTokenCopy.addEventListener('click', async () => {
 document.getElementById('apiTokenClose').addEventListener('click', () => apiTokenDialog.close());
 apiTokenDialog.addEventListener('close', clearShownApiToken);
 
-// Loading dialog shown while "Delete All" runs, both to the user who started it and to everyone else.
+// Loading dialog shown while a bulk deletion runs, both to the user who started it and to everyone else.
 const busyDialog = document.getElementById('busyDialog');
 const busyDialogTitle = document.getElementById('busyDialogTitle');
 const busyDialogMessage = document.getElementById('busyDialogMessage');
@@ -590,6 +586,7 @@ const IDLE_STATUS_INTERVAL = 3000;
 const BUSY_STATUS_INTERVAL = 1000;
 const FAILED_STATUS_RETRY = 2000;
 let deletingLocally = false;
+let deletionSuccessTitle = '';
 let busyActive = false;
 let deletionStatusTimer = null;
 
@@ -618,7 +615,7 @@ function hideBusyDialog() {
 
 function showServerBusy() {
 	if (!busyActive) {
-		showBusyDialog('Server busy', 'All files are being deleted. Please wait...');
+		showBusyDialog('Server busy', 'Files are being deleted. Please wait...');
 	}
 	scheduleDeletionStatusCheck(BUSY_STATUS_INTERVAL);
 }
@@ -630,8 +627,8 @@ function showDeletionProgress(status) {
 			: 'Starting...');
 	} else {
 		showBusyDialog('Server busy', status.total > 0
-			? `All files are being deleted (${status.deleted} of ${status.total}). Please wait...`
-			: 'All files are being deleted. Please wait...');
+			? `Files are being deleted (${status.deleted} of ${status.total}). Please wait...`
+			: 'Files are being deleted. Please wait...');
 	}
 	if (status.total > 0) {
 		busyDialogProgress.value = Math.round((status.deleted / status.total) * 100);
@@ -653,7 +650,7 @@ async function finishDeletion(status) {
 		const failed = status.total - status.deleted;
 		showErrorDialog('Some files were not deleted', `Could not delete ${failed} of ${status.total} file(s). They may be in use; try again.`);
 	} else {
-		successDialogTitleText.textContent = 'All files deleted';
+		successDialogTitleText.textContent = deletionSuccessTitle;
 		successDialogMessage.textContent = status.total === 1
 			? '1 file was deleted.'
 			: `${status.total} files were deleted.`;
@@ -667,7 +664,7 @@ function scheduleDeletionStatusCheck(delay) {
 	deletionStatusTimer = setTimeout(checkDeletionStatus, delay);
 }
 
-// Polls slowly while idle so other users notice a deletion, and quickly while one is running.
+// Polls slowly while idle to notice new files and deletions, and quickly while a deletion is running.
 function checkDeletionStatus() {
 	if (document.hidden && !busyActive) {
 		// Resumed by the visibilitychange listener.
@@ -684,6 +681,8 @@ function checkDeletionStatus() {
 			}
 			if (busyActive || deletingLocally) {
 				await finishDeletion(status);
+			} else if (status.files_version !== document.getElementById('fileListContainer').dataset.version) {
+				await refreshFileList({ silent: true });
 			}
 			scheduleDeletionStatusCheck(IDLE_STATUS_INTERVAL);
 		})
