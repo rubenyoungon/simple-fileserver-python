@@ -6,6 +6,10 @@ const dropZone = document.getElementById('dropZone');
 const dropZoneIcon = document.getElementById('dropZoneIcon');
 const dropZoneMessage = document.getElementById('dropZoneMessage');
 const uploadForm = document.getElementById('uploadForm');
+const uploadProgress = document.getElementById('uploadProgress');
+const uploadDialog = document.getElementById('uploadDialog');
+const uploadDialogMessage = document.getElementById('uploadDialogMessage');
+const uploadDialogCancel = document.getElementById('uploadDialogCancel');
 const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
 let csrfToken = csrfTokenMeta.content;
 let uploadController = null;
@@ -292,24 +296,56 @@ cancelUploadBtn.addEventListener('click', function () {
 	updateFileSelection(fileInput.files);
 });
 
+uploadDialogCancel.addEventListener('click', () => uploadDialog.close());
+// Closing the dialog (Cancel or Escape) stops the upload. This does nothing if the request has already finished.
+uploadDialog.addEventListener('close', () => uploadController?.abort());
+
+function showUploadProgress(loaded, total) {
+	// Rounded down, so 100% only shows once everything has been sent.
+	const percent = Math.floor((loaded / total) * 100);
+	uploadProgress.value = percent;
+	// The server still has to write the files after receiving them, and it is too late to cancel.
+	uploadDialogMessage.textContent = percent < 100 ? `${percent}%` : 'Saving...';
+	uploadDialogCancel.disabled = percent === 100;
+}
+
+// Uses XMLHttpRequest because fetch cannot report upload progress. Resolves and rejects like fetch does.
+function sendUpload(xhr, formData) {
+	return new Promise((resolve, reject) => {
+		xhr.upload.addEventListener('progress', event => {
+			if (event.lengthComputable) {
+				showUploadProgress(event.loaded, event.total);
+			}
+		});
+		xhr.addEventListener('load', () => {
+			resolve(new Response(xhr.responseText, { status: xhr.status, statusText: xhr.statusText }));
+		});
+		xhr.addEventListener('error', () => reject(new TypeError('Upload request failed')));
+		xhr.addEventListener('abort', () => reject(new DOMException('Upload cancelled', 'AbortError')));
+
+		xhr.open('POST', '/');
+		xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		xhr.setRequestHeader('X-CSRFToken', csrfToken);
+		xhr.send(formData);
+	});
+}
+
 function handleUpload() {
 	if (uploadBtn.disabled || uploadController) return;
 
 	const formData = new FormData(uploadForm);
-	uploadController = new AbortController();
+	uploadController = new XMLHttpRequest();
 	uploadBtn.disabled = true;
 	uploadBtnText.textContent = 'Uploading...';
 	cancelUploadBtn.hidden = false;
+	uploadProgress.value = 0;
+	uploadDialogMessage.textContent = '0%';
+	uploadDialogCancel.disabled = false;
+	uploadDialog.showModal();
 
-	fetch('/', {
-		method: 'POST',
-		body: formData,
-		signal: uploadController.signal,
-		headers: {
-			'X-Requested-With': 'XMLHttpRequest',
-			'X-CSRFToken': csrfToken
-		}
-	})
+	sendUpload(uploadController, formData)
+		// Closed before the response is handled, so it never covers an error or busy dialog.
+		.finally(() => uploadDialog.close())
 		.then(readJsonResponse)
 		.then(async () => {
 			uploadController = null;

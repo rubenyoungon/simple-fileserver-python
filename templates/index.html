@@ -114,6 +114,15 @@
 		<progress id="busyDialogProgress" max="100"></progress>
 	</dialog>
 
+	<dialog id="uploadDialog" class="confirm-dialog busy-dialog" aria-labelledby="uploadDialogTitle">
+		<h3 id="uploadDialogTitle">Uploading...</h3>
+		<p id="uploadDialogMessage"></p>
+		<progress id="uploadProgress" max="100" aria-labelledby="uploadDialogTitle"></progress>
+		<div class="confirm-dialog-actions">
+			<button type="button" id="uploadDialogCancel" class="cancel-btn">Cancel</button>
+		</div>
+	</dialog>
+
 	<dialog id="successDialog" class="confirm-dialog success-dialog" aria-labelledby="successDialogTitle" aria-describedby="successDialogMessage">
 		<h3 id="successDialogTitle" class="success-dialog-title"><span class="material-icons" aria-hidden="true">check_circle</span> <span id="successDialogTitleText">Done</span></h3>
 		<p id="successDialogMessage"></p>

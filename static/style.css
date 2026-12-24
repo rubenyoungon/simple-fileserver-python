@@ -163,6 +163,11 @@ button[type="submit"]:disabled:hover {
 	text-align: center;
 }
 
+/* With no buttons to focus, the dialog itself gets focus; don't outline it. */
+.busy-dialog:focus {
+	outline: none;
+}
+
 .busy-dialog h3 {
 	margin: 12px 0 8px;
 	color: #7cc4ff;
@@ -180,6 +185,11 @@ button[type="submit"]:disabled:hover {
 
 .busy-dialog progress:not([value]) {
 	display: none;
+}
+
+#uploadDialog .confirm-dialog-actions {
+	justify-content: center;
+	margin-top: 16px;
 }
 
 .spinner {
