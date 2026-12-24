@@ -13,6 +13,8 @@ const uploadDialogCancel = document.getElementById('uploadDialogCancel');
 const csrfTokenMeta = document.querySelector('meta[name="csrf-token"]');
 let csrfToken = csrfTokenMeta.content;
 let uploadController = null;
+// Smaller uploads finish too quickly for a progress dialog to be useful.
+const LARGE_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 const errorDialog = document.getElementById('errorDialog');
 const errorDialogTitleText = document.getElementById('errorDialogTitleText');
@@ -341,7 +343,10 @@ function handleUpload() {
 	uploadProgress.value = 0;
 	uploadDialogMessage.textContent = '0%';
 	uploadDialogCancel.disabled = false;
-	uploadDialog.showModal();
+	const totalBytes = Array.from(fileInput.files).reduce((sum, file) => sum + file.size, 0);
+	if (totalBytes >= LARGE_UPLOAD_BYTES) {
+		uploadDialog.showModal();
+	}
 
 	sendUpload(uploadController, formData)
 		// Closed before the response is handled, so it never covers an error or busy dialog.
