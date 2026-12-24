@@ -16,7 +16,8 @@ from utils.utils import (
 )
 from utils.auth import (
     USERNAME_ENV, PASSWORD_HASH_ENV, LoginThrottle,
-    load_credentials, credentials_fingerprint, verify_credentials, safe_next_url
+    load_credentials, credentials_fingerprint, verify_credentials, safe_next_url,
+    load_api_token_hash, verify_api_token
 )
 
 CREDENTIALS = load_credentials()
@@ -25,6 +26,9 @@ if CREDENTIALS is None:
         f"Login is not configured: set {USERNAME_ENV} and {PASSWORD_HASH_ENV}.\n"
         "Generate the hash with: python -m utils.auth"
     )
+
+# None unless FILESERVER_API_TOKEN_HASH is set, which leaves /api/upload rejecting everything.
+API_TOKEN_HASH = load_api_token_hash()
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY")
@@ -44,8 +48,8 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 
 def wants_json() -> bool:
-    """True for requests made by script.js, which expect JSON instead of HTML error pages."""
-    return request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    """True for requests from script.js or API clients, which expect JSON instead of HTML error pages."""
+    return request.headers.get('X-Requested-With') == 'XMLHttpRequest' or request.endpoint == 'api_upload'
 
 
 def _validate_uploads(files):
@@ -114,6 +118,14 @@ def is_logged_in() -> bool:
 # Registered before reject_while_deleting so logged-out visitors can't watch deletion progress either.
 @app.before_request
 def require_login():
+    # The API upload accepts only the token, never the session cookie, because it skips the CSRF check.
+    if request.endpoint == "api_upload":
+        if verify_api_token(API_TOKEN_HASH, request.headers.get("Authorization", "")):
+            return None
+        app.logger.warning("Rejected API upload from %s", request.remote_addr)
+        response = jsonify({"success": False, "error": "Missing or invalid API token."})
+        response.headers["WWW-Authenticate"] = "Bearer"
+        return response, 401
     if request.endpoint in PUBLIC_ENDPOINTS or is_logged_in():
         return None
     if wants_json() or request.path.startswith("/api/") or request.method != "GET":
@@ -122,7 +134,7 @@ def require_login():
 
 
 # Initialised after require_login so a logged-out request gets 401, not a missing-CSRF-token error.
-CSRFProtect(app)
+csrf = CSRFProtect(app)
 
 
 @app.before_request
@@ -215,6 +227,13 @@ def upload():
 
     return render_template("index.html", grouped_files=grouped_files, file_count=file_count, total_size=total_size,
                          format_date_header=format_date_header, accept=accept)
+
+
+@app.route("/api/upload", methods=["POST"])
+@csrf.exempt
+def api_upload():
+    """Upload for scripts: multipart field "file", authenticated by require_login with the API token."""
+    return _handle_upload()
 
 
 @app.route("/api/csrf-token", methods=["GET"])

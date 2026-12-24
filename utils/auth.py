@@ -1,11 +1,14 @@
 """Single-user login: credentials come from environment variables, never from plain text.
 
-Run ``python -m utils.auth`` to generate the password hash for FILESERVER_PASSWORD_HASH.
+Run ``python -m utils.auth`` to generate the password hash for FILESERVER_PASSWORD_HASH,
+or ``python -m utils.auth --token`` to generate an API token for /api/upload.
 """
 import getpass
 import hashlib
 import hmac
 import os
+import secrets
+import sys
 import threading
 import time
 from urllib.parse import urlsplit
@@ -14,6 +17,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 USERNAME_ENV = "FILESERVER_USERNAME"
 PASSWORD_HASH_ENV = "FILESERVER_PASSWORD_HASH"
+API_TOKEN_HASH_ENV = "FILESERVER_API_TOKEN_HASH"
 
 # Checked when the username is wrong, so a wrong username takes as long as a wrong password.
 _DUMMY_HASH = generate_password_hash("not-the-password")
@@ -41,6 +45,24 @@ def verify_credentials(credentials, username: str, password: str) -> bool:
     username_ok = hmac.compare_digest(username.encode(), expected_username.encode())
     password_ok = check_password_hash(password_hash if username_ok else _DUMMY_HASH, password)
     return username_ok and password_ok
+
+
+def load_api_token_hash():
+    """Return the SHA-256 hex digest of the API token, or None if API uploads are disabled."""
+    return os.environ.get(API_TOKEN_HASH_ENV, "").strip().lower() or None
+
+
+def hash_api_token(token: str) -> str:
+    # A plain SHA-256 is enough here: the token is long and random, unlike a password.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def verify_api_token(token_hash, authorization: str) -> bool:
+    """Check an "Authorization: Bearer <token>" header value against the stored hash."""
+    scheme, _, token = authorization.partition(" ")
+    if not token_hash or scheme.lower() != "bearer" or not token.strip():
+        return False
+    return hmac.compare_digest(hash_api_token(token.strip()).encode(), token_hash.encode())
 
 
 def safe_next_url(target, default: str) -> str:
@@ -88,7 +110,16 @@ class LoginThrottle:
             self._failures.pop(address, None)
 
 
+def print_new_api_token():
+    token = secrets.token_urlsafe(32)
+    print(f"API token (give this to the client; it is not shown again):\n\n{token}\n")
+    print(f"Set this as {API_TOKEN_HASH_ENV} on the server:\n\n{hash_api_token(token)}")
+
+
 def main():
+    if sys.argv[1:] == ["--token"]:
+        print_new_api_token()
+        return
     password = getpass.getpass("New password: ")
     if not password:
         raise SystemExit("Password must not be empty.")

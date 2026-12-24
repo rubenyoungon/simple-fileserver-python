@@ -3,8 +3,9 @@
 A lightweight file server application built with Python and Flask.
 
 ## Features
-- Password-protected: a single login guards every page, file and API endpoint
+- Password-protected: a login guards every page, file and endpoint (API uploads use a token)
 - Drag & drop uploads via the web UI
+- Scripted uploads with an API token
 - Browse and download individual files or all files as a ZIP archive
 - Simple, single-file server app
 - Serves static assets and templates
@@ -43,6 +44,18 @@ The server refuses to start until the username and password hash are set.
 - Changing the password (a new `FILESERVER_PASSWORD_HASH`) or `FLASK_SECRET_KEY` logs out every browser after a restart.
 - After 5 failed attempts, an IP address is locked out for 15 minutes. The counter is kept in memory and resets when the server restarts.
 - `static/` stays public so the login page can load its styles. Never put uploads or anything private in it.
+
+## API uploads
+`POST /api/upload` lets a script upload files with a token instead of logging in. It is off until you set a token hash.
+
+1. Run `python -m utils.auth --token`. It prints a new token and its hash.
+2. Set `FILESERVER_API_TOKEN_HASH` to the hash on the server and restart it.
+3. Send the token in the `Authorization` header, with each file in a `file` field:
+   ```powershell
+   curl.exe -H "Authorization: Bearer $env:FILESERVER_API_TOKEN" -F "file=@photo.jpg" http://127.0.0.1:8000/api/upload
+   ```
+
+The token only allows uploading. To revoke it, remove or replace the hash and restart. Use HTTPS if the request leaves your machine.
 
 ## Project Structure
 - `app.py` - Main application file
