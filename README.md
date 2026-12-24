@@ -7,6 +7,7 @@ A lightweight file server application built with Python and Flask.
 - Drag & drop uploads via the web UI
 - Scripted uploads with an API token
 - Browse and download individual files or all files as a ZIP archive
+- Files are grouped by day with a file count; download (ZIP) or remove a whole day at once
 - Simple, single-file server app
 - Serves static assets and templates
 

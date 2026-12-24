@@ -85,6 +85,14 @@ def get_files_grouped_by_date(upload_dir: str) -> dict[str, list[dict]]:
     return {date: grouped_files[date] for date in sorted_dates}
 
 
+def delete_files(upload_dir: str, filenames: list[str]) -> list[str]:
+    """Delete the named files, retrying busy ones. Returns the names that could not be deleted."""
+    return [
+        filename for filename in filenames
+        if not _delete_file_with_retries(os.path.join(upload_dir, filename), filename)
+    ]
+
+
 def format_date_header(date_str: str) -> str:
     """Format date string for display"""
     date_obj = datetime.strptime(date_str, '%Y-%m-%d')

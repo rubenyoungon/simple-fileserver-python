@@ -12,7 +12,7 @@ from email.utils import formatdate
 from utils.utils import (
     get_files_grouped_by_date, format_date_header, save_uploaded_file,
     start_background_deletion, get_deletion_status, is_deletion_in_progress,
-    ALLOWED_EXTENSIONS, is_allowed_file, get_upload_path, format_bytes
+    ALLOWED_EXTENSIONS, is_allowed_file, get_upload_path, format_bytes, delete_files
 )
 from utils.auth import (
     USERNAME_ENV, PASSWORD_HASH_ENV, API_TOKEN_HASH_ENV, LoginThrottle,
@@ -302,6 +302,24 @@ def download_all():
     ]
     if not filenames:
         return jsonify({"success": False, "error": "No files to download"}), 404
+    return _send_zip(filenames, "files.zip")
+
+
+@app.route("/download-day/<date_key>", methods=["GET"])
+def download_day(date_key):
+    """Download the files of one day (YYYY-MM-DD, as grouped on the page) as a ZIP archive."""
+    filenames = _filenames_for_day(date_key)
+    if not filenames:
+        return jsonify({"success": False, "error": "No files to download"}), 404
+    return _send_zip(filenames, f"files-{date_key}.zip")
+
+
+def _filenames_for_day(date_key):
+    return [file['filename'] for file in get_files_grouped_by_date(UPLOAD_FOLDER).get(date_key, [])]
+
+
+def _send_zip(filenames, download_name):
+    """Send the named uploads as a ZIP archive, oldest first."""
     filenames.sort(
         key=lambda filename: (
             os.path.getmtime(os.path.join(UPLOAD_FOLDER, filename)),
@@ -319,7 +337,7 @@ def download_all():
             archive,
             mimetype="application/zip",
             as_attachment=True,
-            download_name="files.zip",
+            download_name=download_name,
         )
     except Exception:
         archive.close()
@@ -362,6 +380,20 @@ def delete_file(filename):
         return {"success": False, "error": "File not found"}, 404
     except Exception as e:
         return {"success": False, "error": str(e)}, 500
+
+
+@app.route("/delete-day/<date_key>", methods=["POST"])
+def delete_day(date_key):
+    """Delete the files of one day (YYYY-MM-DD, as grouped on the page)."""
+    filenames = _filenames_for_day(date_key)
+    if not filenames:
+        return {"success": False, "error": "No files found for that day"}, 404
+
+    failed = delete_files(UPLOAD_FOLDER, filenames)
+    if failed:
+        message = f"Could not remove {len(failed)} of {len(filenames)} file(s):\n" + "\n".join(failed)
+        return {"success": False, "error": message}, 500
+    return {"success": True}, 200
 
 
 @app.route("/delete-all", methods=["POST"])
