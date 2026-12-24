@@ -41,7 +41,11 @@
 	{% if grouped_files %}
 		{% for date_key, files in grouped_files.items() %}
 		<div class="date-group">
-			<h4 class="date-header">{{ format_date_header(date_key) }}</h4>
+			<h4 class="date-header">{{ format_date_header(date_key) }} ({{ files|length }} {{ 'file' if files|length == 1 else 'files' }})</h4>
+			<div class="file-actions day-actions">
+				<a href="/download-day/{{ date_key }}" download class="download-btn"><span class="material-icons" aria-hidden="true">file_download</span> Download All</a>
+				<button type="button" class="delete-btn" data-date="{{ date_key }}" data-label="{{ format_date_header(date_key) }}" data-count="{{ files|length }}" onclick="removeDay(this)"><span class="material-icons" aria-hidden="true">delete</span> Remove All</button>
+			</div>
 			<ul>
 				{% for file_info in files %}
 				<li>

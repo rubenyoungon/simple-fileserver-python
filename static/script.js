@@ -425,6 +425,29 @@ async function deleteFile(filename) {
 	}
 }
 
+async function removeDay(button) {
+	const { date, label, count } = button.dataset;
+	const fileLabel = count === '1' ? 'file' : 'files';
+	const message = `Are you sure you want to remove all ${count} ${fileLabel} under "${label}"? This action cannot be undone.`;
+	if (!await showConfirmDialog(message, 'Remove All')) {
+		return;
+	}
+
+	button.disabled = true;
+	fetch('/delete-day/' + encodeURIComponent(date), {
+		method: 'POST',
+		headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': csrfToken }
+	})
+		.then(readJsonResponse)
+		.catch(error => {
+			console.error('Remove day error:', error);
+			if (error instanceof ServerBusyError) return;
+			showErrorDialog(`Failed to remove the files under "${label}"`, describeError(error));
+		})
+		// Refresh after failures too: some of the day's files may already be gone.
+		.finally(refreshFileList);
+}
+
 async function deleteAllFiles() {
 	const fileCount = syncDeleteAllButton();
 	if (fileCount === 0) return;
